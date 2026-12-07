@@ -1,0 +1,9 @@
+installer/obj/
+dist/
+*.exe
+*.bak*
+usage.json
+config.json
+widget.json
+github-token.dat
+last-upload*.txt
