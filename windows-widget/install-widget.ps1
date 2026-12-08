@@ -1,7 +1,16 @@
 # Installs the Claude usage desktop widget and starts it at sign-in.
 # Run from this folder:  powershell -ExecutionPolicy Bypass -File .\install-widget.ps1
+# -AutoRefresh turns on the unofficial auto-refresh (reads your Claude Code login to check usage every 5 minutes).
+param([switch]$AutoRefresh)
 $ErrorActionPreference = 'Stop'
 $Dir = Join-Path $env:LOCALAPPDATA 'ClaudeUsage\widget'
+$WidgetConfig = Join-Path $env:LOCALAPPDATA 'ClaudeUsage\widget.json'
+if ($AutoRefresh) {
+    $cfg = [ordered]@{}
+    if (Test-Path $WidgetConfig) { try { (Get-Content $WidgetConfig -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $cfg[$_.Name] = $_.Value } } catch { } }
+    $cfg['auto_refresh'] = $true
+    $cfg | ConvertTo-Json | Set-Content $WidgetConfig
+}
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null
 Copy-Item -Force (Join-Path $PSScriptRoot 'ClaudeUsageWidget.ps1') $Dir
 

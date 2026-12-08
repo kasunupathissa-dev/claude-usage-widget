@@ -13,8 +13,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Claude Usage Widget Setup")]
 [assembly: AssemblyProduct("Claude Usage Widget")]
-[assembly: AssemblyVersion("1.0.4.0")]
-[assembly: AssemblyFileVersion("1.0.4.0")]
+[assembly: AssemblyVersion("1.0.5.0")]
+[assembly: AssemblyFileVersion("1.0.5.0")]
 
 static class Program
 {
@@ -29,7 +29,7 @@ static class Program
 
 class Wizard : Form
 {
-    const string Version = "1.0.4";
+    const string Version = "1.0.5";
     const string DocsUrl = "https://code.claude.com/docs";
     static readonly Color Accent = Color.FromArgb(0xD9, 0x77, 0x57);
     const string NL = "\r\n";
@@ -48,7 +48,7 @@ class Wizard : Form
     int page;
     Label title, subtitle;
     Button back, next, cancel;
-    CheckBox startup, launch;
+    CheckBox startup, launch, autoRefresh;
     ProgressBar progress;
     TextBox log;
     Label finishText;
@@ -57,7 +57,7 @@ class Wizard : Form
     public Wizard()
     {
         Text = "Claude Usage Widget Setup";
-        ClientSize = new Size(560, 400);
+        ClientSize = new Size(560, 470);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -126,7 +126,7 @@ class Wizard : Form
             "Each time it replies, it reports your usage and the widget updates. The Claude desktop app " +
             "and claude.ai do not send numbers to the widget, but what you use there is included the " +
             "next time the terminal program replies." + NL + NL +
-            "The widget never reads or sends your login details.",
+            "It only reads your Claude login if you turn on the optional auto-refresh on the next page.",
             16, 200));
 
         var note = Para("Unofficial community tool. Not made by Anthropic.", 240, 22);
@@ -157,13 +157,18 @@ class Wizard : Form
         }
         startup = new CheckBox { Text = "Start the widget automatically when I sign in to Windows", Left = 30, Top = y, Width = 500, Checked = true };
         launch = new CheckBox { Text = "Open the widget when setup finishes", Left = 30, Top = y + 28, Width = 500, Checked = true };
+        autoRefresh = new CheckBox { Text = "Auto-refresh my usage every 5 minutes (unofficial)", Left = 30, Top = y + 56, Width = 500, Checked = false };
+        p.Controls.Add(autoRefresh);
+        var warn = new Label { Text = "Unofficial: reads your Claude login on this PC to check usage every 5 minutes; may stop working. " +
+            "Without it, numbers update only when the claude terminal program replies.", Left = 48, Top = y + 80, Width = 484, Height = 34, ForeColor = Color.Gray };
+        p.Controls.Add(warn);
         p.Controls.Add(startup);
         p.Controls.Add(launch);
         p.Controls.Add(Para(
             "No administrator rights needed. Installs for your Windows account only, to:" + NL + "    " +
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClaudeUsage") + NL +
             "Adds a status line to Claude Code's settings (backed up first; an existing status line keeps working).",
-            y + 66, 80));
+            y + 124, 80));
         return p;
     }
 
@@ -232,13 +237,13 @@ class Wizard : Form
 
     void BeginInstall()
     {
-        bool atStartup = startup.Checked, openNow = launch.Checked;
+        bool atStartup = startup.Checked, openNow = launch.Checked, auto = autoRefresh.Checked;
         var t = new Thread(() =>
         {
             string tmp = Path.Combine(Path.GetTempPath(), "ClaudeUsageSetup-" + Guid.NewGuid().ToString("N"));
             try
             {
-                Install(tmp, atStartup, openNow);
+                Install(tmp, atStartup, openNow, auto);
                 installed = true;
             }
             catch (Exception ex)
@@ -258,7 +263,7 @@ class Wizard : Form
 
     const string StopWidget = "-Command \"Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*-File*ClaudeUsageWidget.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }\"";
 
-    void Install(string tmp, bool atStartup, bool openNow)
+    void Install(string tmp, bool atStartup, bool openNow, bool auto)
     {
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         string dataDir = Path.Combine(local, "ClaudeUsage");
@@ -287,7 +292,8 @@ class Wizard : Form
         Step();
 
         Log("Installing the desktop widget...");
-        RunPs("-File \"" + Path.Combine(tmp, @"windows-widget\install-widget.ps1") + "\"", true);
+        RunPs("-File \"" + Path.Combine(tmp, @"windows-widget\install-widget.ps1") + "\"" + (auto ? " -AutoRefresh" : ""), true);
+        if (auto) Log("Auto-refresh is on (unofficial).");
         string startupLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Claude Usage Widget.lnk");
         if (!atStartup)
         {

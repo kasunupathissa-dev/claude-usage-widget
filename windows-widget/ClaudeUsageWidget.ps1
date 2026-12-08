@@ -17,7 +17,7 @@ $owned = $false
 try { $owned = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $owned = $true }
 if (-not $owned) { [void]$showSignal.Set(); exit 0 }
 
-$state = [ordered]@{ left = $null; top = $null; topmost = $true }
+$state = [ordered]@{ left = $null; top = $null; topmost = $true; auto_refresh = $false }
 if (Test-Path $WidgetConfig) {
     try { (Get-Content $WidgetConfig -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $state[$_.Name] = $_.Value } } catch { }
 }
@@ -83,6 +83,7 @@ if ($window.Left -lt $vl -or $window.Top -lt $vt -or ($window.Left + 260) -gt ($
 
 function Save-State {
     $state.left = $window.Left; $state.top = $window.Top; $state.topmost = $window.Topmost
+    $state.auto_refresh = [bool]$state.auto_refresh
     $state | ConvertTo-Json | Set-Content $WidgetConfig
 }
 
@@ -111,6 +112,7 @@ function Show-Window($w, $pctBox, $bar, $resetBox, [long]$now) {
     $pctBox.Text = "{0:N0}%" -f $pct
     $bar.Width = $BarWidth * $pct / 100
     $bar.Background = Get-Brush $pct
+    if (-not $w.resets_at) { $resetBox.Text = ''; return }
     $resetAt = [DateTimeOffset]::FromUnixTimeSeconds([long]$w.resets_at).ToLocalTime()
     $fmt = if (([long]$w.resets_at - $now) -gt 86400) { 'ddd h:mm tt' } else { 'h:mm tt' }
     $resetBox.Text = "Resets in {0} ({1})" -f (Format-Span ([long]$w.resets_at - $now)), $resetAt.ToString($fmt)
@@ -126,13 +128,18 @@ function Update-View {
 
     if (-not $data) {
         $ui.Updated.Text = ''
-        $ui.Hint.Text = 'Install the bridge, then send a message in Claude Code to load your usage.'
+        $ui.Hint.Text = $(if ($script:autoHint) { $script:autoHint } else { 'Install the bridge, then send a message in Claude Code to load your usage.' })
         $ui.Hint.Visibility = 'Visible'
         return
     }
     $age = $now - [long]$data.updated_at
     $ui.Updated.Text = if ($age -lt 60) { 'just now' } else { (Format-Span $age) + ' ago' }
-    if ($age -gt 3600) {
+    if ($script:autoHint) {
+        $ui.Hint.Text = $script:autoHint
+        $ui.Hint.Visibility = 'Visible'
+    } elseif ($state.auto_refresh) {
+        $ui.Hint.Visibility = 'Collapsed'
+    } elseif ($age -gt 3600) {
         $ui.Hint.Text = 'Numbers update when Claude Code replies. Chat use on claude.ai counts too, but only shows here after your next Claude Code message.'
         $ui.Hint.Visibility = 'Visible'
     } else {
@@ -148,7 +155,15 @@ $menu = New-Object System.Windows.Controls.ContextMenu
 function Add-Item($header, $action) { $i = New-Object System.Windows.Controls.MenuItem; $i.Header = $header; $i.Add_Click($action); [void]$menu.Items.Add($i); return $i }
 $topItem = Add-Item 'Always on top' { $window.Topmost = -not $window.Topmost; $topItem.IsChecked = $window.Topmost; Save-State }
 $topItem.IsCheckable = $true; $topItem.IsChecked = $window.Topmost
-Add-Item 'Refresh now' { Update-View } | Out-Null
+Add-Item 'Refresh now' { $script:nextFetch = 0; Update-View }  # auto-refresh still waits 5 minutes between requests | Out-Null
+$autoItem = Add-Item 'Auto-refresh (unofficial)' {
+    $state.auto_refresh = -not [bool]$state.auto_refresh
+    $autoItem.IsChecked = [bool]$state.auto_refresh
+    $script:autoHint = $null; $script:nextFetch = 0; $script:backoff = 300
+    Save-State; Update-View
+}
+$autoItem.IsCheckable = $true; $autoItem.IsChecked = [bool]$state.auto_refresh
+$autoItem.ToolTip = 'Unofficial: reads your Claude login on this PC to check your usage every 5 minutes. May stop working.'
 Add-Item 'Open usage page on claude.ai' { Start-Process 'https://claude.ai/settings/usage' } | Out-Null
 [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
 Add-Item 'Hide widget (click the tray icon to show it)' { Hide-Widget } | Out-Null
@@ -196,6 +211,80 @@ $timer = New-Object System.Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromSeconds(15)
 $timer.Add_Tick({ Update-View })
 $timer.Start()
+
+# ---- Optional auto-refresh (unofficial) --------------------------------------------------
+# When switched on, asks Claude's servers for your usage every 5 minutes (never more often),
+# using the login Claude Code saved on this PC. Read-only: the token is read fresh from
+# ~/.claude/.credentials.json for each request, is never refreshed, stored, logged or sent
+# anywhere except that one request to api.anthropic.com. Errors back off up to 60 minutes.
+Add-Type -AssemblyName System.Net.Http
+$script:http = New-Object System.Net.Http.HttpClient
+$script:http.Timeout = [TimeSpan]::FromSeconds(20)
+$script:nextFetch = 0; $script:lastFetch = 0; $script:backoff = 300; $script:pending = $null; $script:reading = $null; $script:autoHint = $null
+$CredFile = Join-Path $env:USERPROFILE '.claude\.credentials.json'
+
+function Fail-Fetch($hint) {
+    $script:backoff = [math]::Min(3600, $script:backoff * 2)
+    $script:nextFetch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + $script:backoff
+    $script:autoHint = $hint
+    Update-View
+}
+
+function Save-Fetched($json) {
+    $r = $json | ConvertFrom-Json
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    function To-Window($w) {
+        if (-not $w -or $null -eq $w.utilization) { return $null }
+        $reset = 0
+        if ($w.resets_at) { $reset = [DateTimeOffset]::Parse([string]$w.resets_at, [Globalization.CultureInfo]::InvariantCulture).ToUnixTimeSeconds() }
+        return [ordered]@{ used_percentage = [double]$w.utilization; resets_at = [long]$reset; seen_at = $now }
+    }
+    $snapshot = [ordered]@{ schema = 1; source = 'oauth'; updated_at = $now; five_hour = (To-Window $r.five_hour); seven_day = (To-Window $r.seven_day) }
+    $tmp = "$UsageFile.tmp"
+    [System.IO.File]::WriteAllText($tmp, ($snapshot | ConvertTo-Json -Depth 5 -Compress), (New-Object System.Text.UTF8Encoding($false)))
+    Move-Item -Force $tmp $UsageFile
+}
+
+function Step-AutoRefresh {
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    if ($script:reading) {
+        if (-not $script:reading.IsCompleted) { return }
+        $t = $script:reading; $script:reading = $null
+        try { Save-Fetched $t.Result; $script:backoff = 300; $script:nextFetch = $now + 300; $script:autoHint = $null; Update-View }
+        catch { Fail-Fetch 'Auto-refresh: could not read the reply. Trying again later.' }
+        return
+    }
+    if ($script:pending) {
+        if (-not $script:pending.IsCompleted) { return }
+        $t = $script:pending; $script:pending = $null
+        if ($t.IsFaulted -or $t.IsCanceled) { Fail-Fetch 'Auto-refresh: no connection. Showing the last numbers.'; return }
+        $resp = $t.Result
+        $code = [int]$resp.StatusCode
+        if ($code -eq 200) { $script:reading = $resp.Content.ReadAsStringAsync(); return }
+        $resp.Dispose()
+        if ($code -eq 401 -or $code -eq 403) { Fail-Fetch 'Auto-refresh: sign in again by running claude in a terminal.' }
+        elseif ($code -eq 429) { Fail-Fetch 'Auto-refresh: Claude asked us to slow down. Trying again later.' }
+        else { Fail-Fetch "Auto-refresh stopped working (error $code). Showing the last numbers." }
+        return
+    }
+    if (-not $state.auto_refresh -or $now -lt $script:nextFetch -or ($now - $script:lastFetch) -lt 300) { return }
+    $script:nextFetch = $now + 300; $script:lastFetch = $now
+    $cred = $null
+    try { $cred = (Get-Content $CredFile -Raw | ConvertFrom-Json).claudeAiOauth } catch { }
+    if (-not $cred -or -not $cred.accessToken) { Fail-Fetch 'Auto-refresh: no Claude Code login found. Run claude in a terminal and sign in.'; return }
+    if ($cred.expiresAt -and [long]$cred.expiresAt -le ($now * 1000)) { $script:autoHint = 'Auto-refresh: login expired. Run claude in a terminal to renew it.'; Update-View; return }
+    $req = New-Object System.Net.Http.HttpRequestMessage ([System.Net.Http.HttpMethod]::Get), 'https://api.anthropic.com/api/oauth/usage'
+    $req.Headers.Authorization = New-Object System.Net.Http.Headers.AuthenticationHeaderValue 'Bearer', $cred.accessToken
+    [void]$req.Headers.TryAddWithoutValidation('anthropic-beta', 'oauth-2025-04-20')
+    [void]$req.Headers.TryAddWithoutValidation('User-Agent', 'claude-usage-widget')
+    $cred = $null
+    $script:pending = $script:http.SendAsync($req)
+}
+
+$autoTimer = New-Object System.Windows.Threading.DispatcherTimer
+$autoTimer.Interval = [TimeSpan]::FromSeconds(2)
+$autoTimer.Add_Tick({ try { Step-AutoRefresh } catch { Fail-Fetch 'Auto-refresh hit an error. Trying again later.' } })
+$autoTimer.Start()
 
 # Another launch asked us to show ourselves.
 $signalTimer = New-Object System.Windows.Threading.DispatcherTimer

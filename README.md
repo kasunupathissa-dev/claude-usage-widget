@@ -19,10 +19,23 @@ for Pro, Max and Ultra plans, Claude Code passes `rate_limits.five_hour` and `ra
 (percent used + reset time) to a status line script after each reply
 ([docs](https://code.claude.com/docs/en/statusline)). The bridge is that script.
 
-Things this project deliberately does **not** do:
-- It doesn't read your Claude login token or call the undocumented `api.anthropic.com/api/oauth/usage` endpoint.
-  Anthropic's terms bar using subscription sign-in from third-party tools, and that endpoint rate-limits hard.
-- It doesn't scrape claude.ai.
+By default this project does **not**:
+- read your Claude login token or call the undocumented `api.anthropic.com/api/oauth/usage` endpoint
+  (Anthropic's terms bar using subscription sign-in from third-party tools, and that endpoint rate-limits hard);
+- scrape claude.ai.
+
+### Optional: auto-refresh (unofficial, off by default)
+
+If you want the Windows widget to stay current without using the terminal, you can turn on **Auto-refresh
+(unofficial)** in its right-click menu (or tick it in the setup wizard). Read this first:
+
+- It reads the login Claude Code saved on your PC (`%USERPROFILE%\.claude\.credentials.json`) and asks the
+  undocumented `api.anthropic.com/api/oauth/usage` endpoint for your usage. **This is unofficial, may go against
+  Anthropic's terms, and can stop working at any time.** You turn it on at your own risk.
+- It asks at most once every 5 minutes. On errors or "slow down" replies it backs off, up to once an hour.
+- The token is read fresh for each request and used only for that one request to api.anthropic.com. It is never
+  refreshed, stored, logged or sent anywhere else. If it has expired, the widget asks you to run `claude` to renew it.
+- Turn it off again from the same menu. The status line bridge keeps working either way.
 
 What that means in practice:
 - The 5-hour and weekly limits are shared between claude.ai, the desktop/mobile apps and Claude Code. So the
