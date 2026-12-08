@@ -1,4 +1,4 @@
-﻿// Claude Usage Widget setup wizard.
+// Claude Usage Widget setup wizard.
 // A small WinForms wizard that unpacks the bridge and widget scripts and runs their installers.
 // Build with build.ps1 (uses the C# compiler that ships with Windows, no extra tools needed).
 using System;
@@ -13,8 +13,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Claude Usage Widget Setup")]
 [assembly: AssemblyProduct("Claude Usage Widget")]
-[assembly: AssemblyVersion("1.0.2.0")]
-[assembly: AssemblyFileVersion("1.0.2.0")]
+[assembly: AssemblyVersion("1.0.3.0")]
+[assembly: AssemblyFileVersion("1.0.3.0")]
 
 static class Program
 {
@@ -29,7 +29,7 @@ static class Program
 
 class Wizard : Form
 {
-    const string Version = "1.0.2";
+    const string Version = "1.0.3";
     const string DocsUrl = "https://code.claude.com/docs";
     static readonly Color Accent = Color.FromArgb(0xD9, 0x77, 0x57);
     const string NL = "\r\n";
@@ -289,7 +289,12 @@ class Wizard : Form
         Log("Installing the desktop widget...");
         RunPs("-File \"" + Path.Combine(tmp, @"windows-widget\install-widget.ps1") + "\"", true);
         string startupLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Claude Usage Widget.lnk");
-        if (!atStartup && File.Exists(startupLnk)) { File.Delete(startupLnk); Log("Not starting at sign-in (as chosen)."); }
+        if (!atStartup)
+        {
+            if (File.Exists(startupLnk)) File.Delete(startupLnk);
+            RunPs("-Command \"Unregister-ScheduledTask -TaskName 'Claude Usage Widget' -Confirm:$false -ErrorAction SilentlyContinue\"", false);
+            Log("Not starting at sign-in (as chosen).");
+        }
         Step();
 
         if (!openNow)

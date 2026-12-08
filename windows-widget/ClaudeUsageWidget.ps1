@@ -69,6 +69,13 @@ if ($null -ne $state.left -and $null -ne $state.top) {
     $area = [System.Windows.SystemParameters]::WorkArea
     $window.WindowStartupLocation = 'Manual'; $window.Left = $area.Right - 280; $window.Top = $area.Top + 20
 }
+# If the saved spot is off every screen (e.g. a second monitor was unplugged), go back to the top-right corner.
+$vl = [System.Windows.SystemParameters]::VirtualScreenLeft; $vt = [System.Windows.SystemParameters]::VirtualScreenTop
+$vw = [System.Windows.SystemParameters]::VirtualScreenWidth; $vh = [System.Windows.SystemParameters]::VirtualScreenHeight
+if ($window.Left -lt $vl -or $window.Top -lt $vt -or ($window.Left + 260) -gt ($vl + $vw) -or ($window.Top + 60) -gt ($vt + $vh)) {
+    $area = [System.Windows.SystemParameters]::WorkArea
+    $window.Left = $area.Right - 280; $window.Top = $area.Top + 20
+}
 
 function Save-State {
     $state.left = $window.Left; $state.top = $window.Top; $state.topmost = $window.Topmost

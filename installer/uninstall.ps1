@@ -34,6 +34,7 @@ if (Test-Path $settingsFile) {
 foreach ($folder in @([Environment]::GetFolderPath('Startup'), [Environment]::GetFolderPath('Programs'))) {
     Remove-Item (Join-Path $folder 'Claude Usage Widget.lnk')
 }
+Unregister-ScheduledTask -TaskName 'Claude Usage Widget' -Confirm:$false
 Remove-Item -Recurse -Force 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ClaudeUsageWidget'
 Start-Sleep -Milliseconds 500
 Remove-Item -Recurse -Force $DataDir
