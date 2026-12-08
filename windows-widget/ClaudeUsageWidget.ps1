@@ -1,17 +1,21 @@
 # Claude usage desktop widget for Windows (WPF, no build step).
 # Reads %LOCALAPPDATA%\ClaudeUsage\usage.json, written by the Claude Code status line bridge.
 # Drag to move. Right-click for options. Position is remembered.
+# Lives in the notification area (tray): "Hide" keeps it running there, "Exit" quits.
 
-Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms, System.Drawing
 
 $DataDir      = Join-Path $env:LOCALAPPDATA 'ClaudeUsage'
 $UsageFile    = Join-Path $DataDir 'usage.json'
 $WidgetConfig = Join-Path $DataDir 'widget.json'
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 
-# Only one copy at a time.
+# Only one copy at a time. Opening it again (Start menu, sign-in) asks the running copy to show itself.
+$showSignal = New-Object System.Threading.EventWaitHandle($false, 'AutoReset', 'Local\ClaudeUsageWidget.Show')
 $mutex = New-Object System.Threading.Mutex($false, 'Local\ClaudeUsageWidget')
-if (-not $mutex.WaitOne(0)) { exit 0 }
+$owned = $false
+try { $owned = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $owned = $true }
+if (-not $owned) { [void]$showSignal.Set(); exit 0 }
 
 $state = [ordered]@{ left = $null; top = $null; topmost = $true }
 if (Test-Path $WidgetConfig) {
@@ -147,15 +151,62 @@ $topItem.IsCheckable = $true; $topItem.IsChecked = $window.Topmost
 Add-Item 'Refresh now' { Update-View } | Out-Null
 Add-Item 'Open usage page on claude.ai' { Start-Process 'https://claude.ai/settings/usage' } | Out-Null
 [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
-Add-Item 'Close widget' { Save-State; $window.Close() } | Out-Null
+Add-Item 'Hide widget (click the tray icon to show it)' { Hide-Widget } | Out-Null
+Add-Item 'Exit' { Exit-Widget } | Out-Null
 $window.ContextMenu = $menu
 
-# Refresh on file change and on a timer (also keeps "resets in" countdowns ticking).
+function Show-Widget {
+    $window.Show()
+    if ($window.WindowState -eq 'Minimized') { $window.WindowState = 'Normal' }
+    [void]$window.Activate()
+    Update-View
+}
+function Hide-Widget { Save-State; $window.Hide() }
+$script:exiting = $false
+function Exit-Widget {
+    $script:exiting = $true
+    Save-State
+    $tray.Visible = $false; $tray.Dispose()
+    $window.Dispatcher.InvokeShutdown()
+}
+
+# Tray icon (notification area): click to show or hide; right-click for more.
+$bmp = New-Object System.Drawing.Bitmap 32, 32
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.SmoothingMode = 'AntiAlias'
+$g.FillEllipse((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(0x1F, 0x1E, 0x1D))), 1, 1, 30, 30)
+$pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(0xD9, 0x77, 0x57)), 5
+$g.DrawArc($pen, 7, 7, 18, 18, 150, 200)
+$g.Dispose()
+$tray = New-Object System.Windows.Forms.NotifyIcon
+$tray.Icon = [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
+$tray.Text = 'Claude usage'
+$trayMenu = New-Object System.Windows.Forms.ContextMenuStrip
+[void]$trayMenu.Items.Add('Show widget', $null, { Show-Widget })
+[void]$trayMenu.Items.Add('Hide widget', $null, { Hide-Widget })
+[void]$trayMenu.Items.Add('Open usage page on claude.ai', $null, { Start-Process 'https://claude.ai/settings/usage' })
+[void]$trayMenu.Items.Add('-')
+[void]$trayMenu.Items.Add('Exit', $null, { Exit-Widget })
+$tray.ContextMenuStrip = $trayMenu
+$tray.Add_MouseClick({ param($s, $e) if ($e.Button -eq 'Left') { if ($window.IsVisible) { Hide-Widget } else { Show-Widget } } })
+$tray.Visible = $true
+
+# Refresh on a timer (also keeps "resets in" countdowns ticking).
 $timer = New-Object System.Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromSeconds(15)
 $timer.Add_Tick({ Update-View })
 $timer.Start()
 
+# Another launch asked us to show ourselves.
+$signalTimer = New-Object System.Windows.Threading.DispatcherTimer
+$signalTimer.Interval = [TimeSpan]::FromMilliseconds(500)
+$signalTimer.Add_Tick({ if ($showSignal.WaitOne(0)) { Show-Widget } })
+$signalTimer.Start()
+
+# Alt+F4 hides instead of quitting; use Exit to quit.
+$window.Add_Closing({ param($s, $e) if (-not $script:exiting) { $e.Cancel = $true; Hide-Widget } })
+
 Update-View
-[void]$window.ShowDialog()
-$mutex.ReleaseMutex()
+$window.Show()
+[System.Windows.Threading.Dispatcher]::Run()
+try { $mutex.ReleaseMutex() } catch { }

@@ -13,8 +13,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Claude Usage Widget Setup")]
 [assembly: AssemblyProduct("Claude Usage Widget")]
-[assembly: AssemblyVersion("1.0.3.0")]
-[assembly: AssemblyFileVersion("1.0.3.0")]
+[assembly: AssemblyVersion("1.0.4.0")]
+[assembly: AssemblyFileVersion("1.0.4.0")]
 
 static class Program
 {
@@ -29,7 +29,7 @@ static class Program
 
 class Wizard : Form
 {
-    const string Version = "1.0.3";
+    const string Version = "1.0.4";
     const string DocsUrl = "https://code.claude.com/docs";
     static readonly Color Accent = Color.FromArgb(0xD9, 0x77, 0x57);
     const string NL = "\r\n";
@@ -363,7 +363,7 @@ class Wizard : Form
                 "    3.  Send it one message. The widget updates when it replies." + NL +
                 (HasClaudeCli() ? "" : "    Claude Code is not installed yet. Get it from " + DocsUrl + NL) +
                 "Using the Claude desktop app or claude.ai does not update the widget by itself." + NL + NL +
-                "Drag the widget to move it. Right-click it for options. Start menu: \"Claude Usage Widget\"." + NL +
+                "Drag the widget to move it. Right-click it for options. Hiding it keeps it in the" + NL + "notification area (click its tray icon to show it); Start menu: \"Claude Usage Widget\"." + NL +
                 "To remove it: Settings > Apps > Installed apps > Claude Usage Widget > Uninstall.";
         }
         GoTo(3);
