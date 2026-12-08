@@ -13,8 +13,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Claude Usage Widget Setup")]
 [assembly: AssemblyProduct("Claude Usage Widget")]
-[assembly: AssemblyVersion("1.0.5.0")]
-[assembly: AssemblyFileVersion("1.0.5.0")]
+[assembly: AssemblyVersion("1.0.6.0")]
+[assembly: AssemblyFileVersion("1.0.6.0")]
 
 static class Program
 {
@@ -29,7 +29,7 @@ static class Program
 
 class Wizard : Form
 {
-    const string Version = "1.0.5";
+    const string Version = "1.0.6";
     const string DocsUrl = "https://code.claude.com/docs";
     static readonly Color Accent = Color.FromArgb(0xD9, 0x77, 0x57);
     const string NL = "\r\n";
@@ -83,7 +83,7 @@ class Wizard : Form
         footer.Controls.AddRange(new Control[] { back, next, cancel });
         AcceptButton = next;
 
-        pages = new[] { WelcomePage(), OptionsPage(), InstallPage(), FinishPage() };
+        pages = new[] { WelcomePage(), OptionsPage(), ClaudePage(), InstallPage(), FinishPage() };
         foreach (var p in pages) { p.Dock = DockStyle.Fill; p.Visible = false; Controls.Add(p); }
         Controls.Add(footer);
         Controls.Add(header);
@@ -91,23 +91,123 @@ class Wizard : Form
     }
 
     // Is the Claude Code terminal program (the `claude` command) installed?
-    static bool HasClaudeCli()
+    static bool HasClaudeCli() { return FindClaudeCli() != null; }
+
+    static string FindClaudeCli()
     {
         string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        if (File.Exists(Path.Combine(home, @".local\bin\claude.exe")) || File.Exists(Path.Combine(appData, @"npm\claude.cmd"))) return true;
+        string native = Path.Combine(home, @".local\bin\claude.exe");
+        if (File.Exists(native)) return native;
+        string npm = Path.Combine(appData, @"npm\claude.cmd");
+        if (File.Exists(npm)) return npm;
         foreach (string dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
         {
             try
             {
                 string d = dir.Trim();
                 if (d.Length == 0) continue;
-                if (File.Exists(Path.Combine(d, "claude.exe")) || File.Exists(Path.Combine(d, "claude.cmd"))) return true;
+                foreach (string n in new[] { "claude.exe", "claude.cmd" })
+                    if (File.Exists(Path.Combine(d, n))) return Path.Combine(d, n);
             }
             catch { }
         }
-        return false;
+        return null;
     }
+
+    // Signed in = Claude Code saved a claude.ai login. Only checks that it exists; never reads the token.
+    static bool IsSignedIn()
+    {
+        try
+        {
+            string f = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @".claude\.credentials.json");
+            return File.Exists(f) && File.ReadAllText(f).Contains("\"claudeAiOauth\"");
+        }
+        catch { return false; }
+    }
+
+    static void RunVisiblePowerShell(string script)
+    {
+        string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
+        string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+        Process.Start(new ProcessStartInfo(ps, "-NoProfile -NoExit -ExecutionPolicy Bypass -EncodedCommand " + encoded) { UseShellExecute = true });
+    }
+
+    const string InstallCommand = "irm https://claude.ai/install.ps1 | iex";
+    const string AddToPath =
+        "$b = Join-Path $env:USERPROFILE '.local\\bin'; $p = [Environment]::GetEnvironmentVariable('Path', 'User'); " +
+        "if (($p -split ';') -notcontains $b) { [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';' + $b), 'User'); " +
+        "Write-Host 'Added Claude Code to your PATH.' }";
+
+    Label claudeStatus;
+    Button installCli, signIn, checkAgain;
+
+    Panel ClaudePage()
+    {
+        var p = NewPage();
+        claudeStatus = Para("", 16, 44);
+        claudeStatus.Font = new Font("Segoe UI Semibold", 10f);
+        p.Controls.Add(claudeStatus);
+
+        installCli = new Button { Text = "Install Claude Code", Left = 28, Top = 66, Width = 180, Height = 30 };
+        installCli.Click += delegate
+        {
+            var ok = MessageBox.Show(this,
+                "This opens a PowerShell window and runs Claude Code's official installer:" + NL + NL +
+                "    " + InstallCommand + NL + NL +
+                "Then it adds Claude Code's folder (%USERPROFILE%\\.local\\bin) to your PATH if it is missing." + NL + NL +
+                "Continue?", "Install Claude Code", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+            if (ok != DialogResult.OK) return;
+            RunVisiblePowerShell(InstallCommand + "; " + AddToPath + "; Write-Host ''; Write-Host 'Done. Close this window and click Check again in the setup.'");
+        };
+        p.Controls.Add(installCli);
+
+        signIn = new Button { Text = "Sign in to Claude", Left = 216, Top = 66, Width = 160, Height = 30 };
+        signIn.Click += delegate
+        {
+            string cli = FindClaudeCli();
+            if (cli == null) { RefreshClaudeStatus(); return; }
+            RunVisiblePowerShell("Write-Host 'Sign in with your Claude account when Claude Code asks (a browser window opens).'; " +
+                "Write-Host 'Then send hi, wait for the reply, and type /exit.'; Write-Host ''; & '" + cli.Replace("'", "''") + "'");
+        };
+        p.Controls.Add(signIn);
+
+        checkAgain = new Button { Text = "Check again", Left = 384, Top = 66, Width = 120, Height = 30 };
+        checkAgain.Click += delegate { RefreshClaudeStatus(); };
+        p.Controls.Add(checkAgain);
+
+        p.Controls.Add(Para(
+            "The widget gets its numbers from Claude Code, so it needs Claude Code installed and signed in to your Claude account." + NL + NL +
+            "Sign in to Claude opens a terminal running claude. Sign in there with your Claude account (Claude Code opens your " +
+            "browser for this), send \"hi\", wait for the reply, then type /exit and come back here and click Check again." + NL + NL +
+            "Setup never sees your password or login. You can also skip this and do it later.",
+            110, 130));
+        return p;
+    }
+
+    void RefreshClaudeStatus()
+    {
+        bool cli = HasClaudeCli(), signedIn = IsSignedIn();
+        installCli.Visible = !cli;
+        signIn.Enabled = cli;
+        if (cli && signedIn)
+        {
+            claudeStatus.Text = "\u2714  Claude Code is installed and signed in.";
+            claudeStatus.ForeColor = Color.FromArgb(0x2E, 0x7D, 0x32);
+        }
+        else if (cli)
+        {
+            claudeStatus.Text = "Claude Code is installed but not signed in yet.";
+            claudeStatus.ForeColor = Color.FromArgb(0xB2, 0x6A, 0x00);
+        }
+        else
+        {
+            claudeStatus.Text = "Claude Code is not installed yet.";
+            claudeStatus.ForeColor = Color.FromArgb(0xB2, 0x6A, 0x00);
+        }
+        if (page == 2) next.Text = (cli && signedIn) ? "Install" : "Skip and install";
+    }
+
 
     Panel NewPage() { return new Panel { Padding = new Padding(28, 20, 28, 10) }; }
 
@@ -195,31 +295,33 @@ class Wizard : Form
         if (index < 0 || index >= pages.Length) return;
         page = index;
         for (int i = 0; i < pages.Length; i++) pages[i].Visible = i == index;
-        string[] titles = { "Welcome", "Options", "Installing", failed ? "Setup did not finish" : "All set" };
+        string[] titles = { "Welcome", "Options", "Claude Code", "Installing", failed ? "Setup did not finish" : "All set" };
         string[] subs = {
             "Claude Usage Widget " + Version + " for Windows",
             "Startup and install location",
+            "Install and sign in",
             "Please wait while the widget is installed...",
             failed ? "Something went wrong. Details are below." : "The widget is installed."
         };
         title.Text = titles[index];
         subtitle.Text = subs[index];
-        back.Enabled = index == 1;
-        next.Text = index == 1 ? "Install" : index == 3 ? "Finish" : "Next >";
-        next.Enabled = index != 2;
-        cancel.Enabled = index < 2;
-        if (index == 2) BeginInstall();
+        back.Enabled = index == 1 || index == 2;
+        next.Text = index == 4 ? "Finish" : "Next >";
+        next.Enabled = index != 3;
+        cancel.Enabled = index < 3;
+        if (index == 2) RefreshClaudeStatus();
+        if (index == 3) BeginInstall();
     }
 
     void OnNext()
     {
-        if (page == 3) { Close(); return; }
+        if (page == 4) { Close(); return; }
         GoTo(page + 1);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (page == 2 && !installed && !failed) e.Cancel = true; // don't close mid-install
+        if (page == 3 && !installed && !failed) e.Cancel = true; // don't close mid-install
         base.OnFormClosing(e);
     }
 
@@ -372,6 +474,6 @@ class Wizard : Form
                 "Drag the widget to move it. Right-click it for options. Hiding it keeps it in the" + NL + "notification area (click its tray icon to show it); Start menu: \"Claude Usage Widget\"." + NL +
                 "To remove it: Settings > Apps > Installed apps > Claude Usage Widget > Uninstall.";
         }
-        GoTo(3);
+        GoTo(4);
     }
 }
